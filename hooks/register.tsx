@@ -2,10 +2,13 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Mode } from '../types'
+import { PX, PY, pose } from './buddy'
 
 const mode = atom({ plugin: 'clawd-buddy', key: 'mode' } as const, 'idle')
 const crew = atom({ plugin: 'clawd-buddy', key: 'crew' } as const, 0)
 const bow = atom({ plugin: 'clawd-buddy', key: 'hasBow' } as const, false)
+// The frame this module draws itself; -1 while buddy.tsx does the drawing.
+const frame = atom({ plugin: 'clawd-buddy', key: 'frame' } as const, -1)
 
 const WORDS: Record<Mode, string> = {
   idle: 'Ready',
@@ -60,6 +63,14 @@ let before: Mode = 'idle'
 let isBusy = false
 let turn = 0
 
+// Each frame crosses the network, so: a slower clock, still while he rests, and
+// at most two minutes to a pose.
+async function animate($: EngineInterface, mine: number, left = 240): Promise<void> {
+  if (mine !== turn || left === 0 || current === 'idle' || current === 'sleep') return
+  await update($, frame, t => t + 2)
+  $.clock.after(500, () => void animate($, mine, left - 1))
+}
+
 async function go($: EngineInterface, next: Mode): Promise<void> {
   current = next
   const mine = ++turn
@@ -76,10 +87,13 @@ async function go($: EngineInterface, next: Mode): Promise<void> {
   if (next === 'error') then(2_500, () => (isBusy ? 'think' : 'idle'))
   if (next === 'poke') then(900, () => (before === 'sleep' ? 'idle' : before))
   await update($, mode, () => next)
+  if ((await read($, frame)) >= 0) $.clock.after(500, () => void animate($, mine))
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    // Cloud sessions fail to run buddy.tsx.
+    if ((await $.env.get('CLAUDE_CODE_REMOTE')) === 'true') await update($, frame, t => Math.max(t, 0))
     await go($, 'hello')
     const stored = await $.store.get('hasBow')
     await update($, bow, () => stored === true)
@@ -173,6 +187,12 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('ui.fault', async ($, e, next) => {
+    await update($, frame, t => Math.max(t, 0))
+    await go($, current)
+    return next(e)
+  })
+
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
     // A terminal has whole cells only, too coarse for these pixels.
     if (e.surface !== 'desktop') return next(e)
@@ -180,13 +200,18 @@ export const register: Register = on => {
     const now = await read($, mode)
     const helpers = await read($, crew)
     const hasBow = await read($, bow)
+    const t = await read($, frame)
     const { Box, Client } = $.ui.resolve(e)
 
     // Width 0 takes no room beside the prompt; the inner Box floats over the chat.
     return (
       <Box mono width={0} height={1}>
         <Box position="absolute" anchor="above" right={0} width={14} height={3}>
-          <Client key="buddy" module="./buddy.tsx" props={{ mode: now, words: WORDS[now], helpers, hasBow }} width={14} height={3} />
+          {t < 0
+            ? <Client key="buddy" module="./buddy.tsx" props={{ mode: now, words: WORDS[now], helpers, hasBow }} width={14} height={3} />
+            : pose(now, t, hasBow, helpers).map(([x, y, wide, tall, color]) => (
+              <Box position="absolute" left={x * PX} top={y * PY} width={wide * PX} height={tall * PY} backgroundColor={color} />
+            ))}
         </Box>
       </Box>
     )

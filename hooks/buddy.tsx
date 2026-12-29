@@ -7,8 +7,8 @@ import type { Mode } from '../types'
 // A 48 by 28 grid over 14 by 3 character cells keeps the pixels near square.
 const COLUMNS = 14
 const ROWS = 3
-const PX = COLUMNS / 48
-const PY = ROWS / 28
+export const PX = COLUMNS / 48
+export const PY = ROWS / 28
 
 const SKIN = '#D97757'
 const DARK = '#141413'
@@ -204,6 +204,9 @@ const body = (mode: Mode, t: number, hasBow: boolean): Rect[] => {
   ], dx, 0)
 }
 
+export const pose = (mode: Mode, t: number, hasBow: boolean, count: number): Rect[] =>
+  [...body(mode, t, hasBow), ...props(mode, t), ...helpers(mode, count, t)]
+
 type State = { t: number; isHovered: boolean }
 
 const Buddy: ClientModule<{ mode: Mode; words: string; helpers: number; hasBow: boolean }, State> = ({ mode, words, helpers: count, hasBow }, surface) => {
@@ -229,7 +232,7 @@ const Buddy: ClientModule<{ mode: Mode; words: string; helpers: number; hasBow: 
 
   return (
     <Box width={COLUMNS} height={ROWS}>
-      {[...body(mode, state.t, hasBow), ...props(mode, state.t), ...helpers(mode, count, state.t)].map(([x, y, wide, tall, color]) => (
+      {pose(mode, state.t, hasBow, count).map(([x, y, wide, tall, color]) => (
         <Box position="absolute" left={x * PX} top={y * PY} width={wide * PX} height={tall * PY} backgroundColor={color} />
       ))}
       {mode === 'sleep' && (
